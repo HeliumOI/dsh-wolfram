@@ -20,6 +20,8 @@ window.__ModuleLoader__.load({
     const ROW_ID = 'wolfram-math'
     const ENTRY_ID = 'wolfram-math'
     const NS = 'wolframSettings'
+    /** Read-only detection facts carried in the kernelPath schema metadata. */
+    let detection = { known: false, path: '' }
 
     const EN = {
       title: 'Wolfram math',
@@ -31,6 +33,8 @@ window.__ModuleLoader__.load({
       wolframscriptPath: 'Launcher path',
       wolframscriptPathHint: 'Optional wolframscript.exe. Used only to locate the kernel beside it when Kernel path is empty.',
       autoPlaceholder: 'Auto-detect',
+      autoDetected: 'Auto-detected kernel (used when Kernel path is empty):',
+      autoDetectedNone: 'Auto-detection currently finds no Wolfram installation.',
       toolSection: 'Tool and guidance',
       enableTool: 'Enable the wolfram tool',
       enableToolHint: 'When off, the tool, guidance, and nudge are unregistered. The settings page remains available.',
@@ -88,6 +92,8 @@ window.__ModuleLoader__.load({
       wolframscriptPath: '启动器路径',
       wolframscriptPathHint: '可选的 wolframscript.exe，仅在「内核路径」为空时用来定位旁边的内核。',
       autoPlaceholder: '自动探测',
+      autoDetected: '自动探测到的内核（内核路径留空时使用）：',
+      autoDetectedNone: '当前未自动探测到 Wolfram 安装。',
       toolSection: '工具与引导',
       enableTool: '启用 wolfram 工具',
       enableToolHint: '关闭时会注销工具、路由引导和自动提醒；设置页面仍然可用。',
@@ -330,6 +336,10 @@ window.__ModuleLoader__.load({
 }
 .dsh-wolfram-settings .w-hint.w-error {
   color: var(--dsw-alias-state-error-primary);
+}
+.dsh-wolfram-settings .w-hint.w-detected {
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
 }
 .dsh-wolfram-settings .w-switch {
   position: relative;
@@ -655,11 +665,16 @@ window.__ModuleLoader__.load({
         const hint = invalid
           ? t(spec.type === 'lines' ? 'invalidPatterns' : 'invalidNumber')
           : t(spec.hintKey)
+        const detectionLine = spec.key === 'kernelPath' && detection.known
+          ? h('p', { className: 'w-hint w-detected' },
+            detection.path.length > 0 ? `${t('autoDetected')} ${detection.path}` : t('autoDetectedNone'))
+          : null
 
         return h('div', { key: spec.key, className: 'w-field' },
           h('div', { className: 'w-head' }, headChildren),
           control,
           h('p', { id: hintId, className: invalid ? 'w-hint w-error' : 'w-hint' }, hint),
+          detectionLine,
         )
       }
 
@@ -698,10 +713,29 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Read the Host's one-time auto-detection result from the form schema's
+     * public metadata. A missing service or schema leaves the line hidden rather
+     * than claiming that no installation exists.
+     */
+    function readDetection(ctx) {
+      try {
+        const view = ctx.configForms.describe().getSnapshot().view?.namespaces
+          .find(row => row.ns === ENTRY_ID)
+        if (view?.schema === undefined) return { known: false, path: '' }
+        const root = ctx.settingsSchema.rehydrate(view.schema)
+        const node = ctx.settingsSchema.nodeAtPath(root, ['kernelPath'])
+        const path = node?.meta?.detectedKernel
+        return typeof path === 'string' ? { known: true, path } : { known: false, path: '' }
+      } catch {
+        return { known: false, path: '' }
+      }
+    }
+
     let form
 
     return {
-      inject: ['slots', 'locale', 'configForms'],
+      inject: ['slots', 'locale', 'configForms', 'settingsSchema'],
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         ctx.effect(
@@ -711,6 +745,7 @@ window.__ModuleLoader__.load({
         form = ctx.configForms.get(ENTRY_ID)
         ctx.effect(
           () => ctx.configForms.whileServed([ENTRY_ID], () => {
+            detection = readDetection(ctx)
             const offRow = ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
               name: 'plugins.row.config',
               key: `${PACKAGE}#${ROW_ID}`,

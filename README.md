@@ -14,8 +14,9 @@ mathematics is computed rather than estimated.
 - **Settings page.** Open **Plugins → Wolfram 数学求解 → the Wolfram component**, or **Settings →
    Wolfram 数学求解**, to edit the kernel and launcher paths, tool/guidance/skill switches, kernel
    timeout, output cap, concurrency, nudge mode and threshold, cache, sandbox mode, and refused
-   patterns. Both paths start empty so the plugin auto-detects the newest installed engine; Reset
-   removes an override. Saves are validated by DSH and take effect without restarting the plugin.
+   patterns. Both paths start empty so the plugin auto-detects the newest installed engine, and the
+   page shows the read-only detected kernel path; Reset removes an override. Saves are validated by
+   DSH and take effect without restarting the plugin.
 - **Per-step nudge.** When the newest message looks like demanding mathematics, one sentence is added
   to the turn asking the model to verify with the tool first. It is a fixed set of text rules: no extra
   model call, no session state, at most once per turn.
@@ -77,7 +78,8 @@ install that first.
    on, or restart, to recompose the revised Host and Client files.
 5. **Open the settings page and verify.** Open **Plugins → Wolfram 数学求解** and select the **Wolfram**
    component; the path fields are empty with an “auto-detect” placeholder because the plugin has already
-   probed the installation, and all other options show their current values. Ask something like
+   probed the installation, and the kernel field shows that detected path read-only. All other options
+   show their current values. Ask something like
    *"solve x^3 - 2x + 1 = 0 for its exact roots"* and expect a
    `wolfram` call. The card shows the timing and, when the session's policy is confined, a `· sandboxed`
    marker. Calling the same expression again should answer `cached`.
@@ -133,9 +135,10 @@ Open **Plugins → Wolfram 数学求解**, select the **Wolfram** component, and
 is under **Settings → Wolfram 数学求解**. Changes are staged and written atomically on **Save**; a field
 you override shows **Overridden**, and **Reset** stages the inherited default. Reset the two path fields
 to return to automatic detection; they are empty by default, and the plugin probes the newest
-installation under `C:\Program Files\Wolfram Research` on every start and at each tool call. Invalid
-numbers, whitespace-only patterns, and unknown fields are rejected before or by the Host without
-changing the running configuration.
+installation under `C:\Program Files\Wolfram Research` on every start and at each tool call. A read-only
+line under **Kernel path** shows the kernel that auto-detection would use. Invalid numbers,
+whitespace-only patterns, and unknown fields are rejected before or by the Host without changing the
+running configuration.
 
 The tool/guidance/skill switches, nudge mode and threshold, kernel budget, output cap, concurrency,
 cache sizing, sandbox mode, and refused patterns are live: saving updates the running plugin without a
@@ -197,9 +200,11 @@ unset means automatic detection.
   the in-memory cache.
 - **Auto-detection picks one installation.** With both path fields empty, the newest version directory
   under the Wolfram Engine root (then Mathematica) wins. To use another installation, set `kernelPath`
-  explicitly; `wolframscriptPath` only helps locate a kernel beside a chosen launcher. The settings
-  page does not show the currently detected absolute path in its empty fields; it reports a
-  configuration error on a tool call when nothing is found.
+  explicitly; `wolframscriptPath` only helps locate a kernel beside a chosen launcher. The page's
+  read-only detected-path line comes from the Host plugin's start-up probe, so an installation added
+  while DSH is running appears there only after the plugin reloads; the next tool call detects again.
+  With nothing installed, the page says auto-detection found no installation, and a tool call reports a
+  configuration error.
 - **The nudge reads only the newest message.** A short follow-up such as "and the third one?" carries
   no math signal of its own, so it is not nudged; the model handles multi-step work inside a turn. A
   message that quotes this tool's own output is explicitly discounted, so pasting a result does not

@@ -25,7 +25,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { apply, Config, inject, name as pluginName } from '../index.js'
-import { resolveConfig } from '../lib/config.js'
+import { detectWolframKernel, resolveConfig } from '../lib/config.js'
 import { bindNudger } from '../lib/detect.js'
 import { renderResult } from '../lib/render.js'
 
@@ -222,6 +222,16 @@ await check('exported Config exposes volatile fields and validates their constra
   assert.throws(() => Config({ timeoutMs: 10 }), /timeoutMs/)
   assert.throws(() => Config({ enableTool: 'yes' }), /enableTool/)
   return '15 fields; volatile references; range and type checks reject'
+})
+
+await check('Config carries the auto-detected kernel for the settings page', () => {
+  const detected = detectWolframKernel()
+  const metadata = Config.dict?.kernelPath?.meta
+  assert.equal(metadata.detectedKernel, detected ?? '', 'the settings page reads this public schema metadata')
+  if (detected !== undefined) {
+    assert.equal(detected, resolveConfig({}).kernelPath, 'the page shows the kernel auto-detection would choose')
+  }
+  return detected ?? 'no Wolfram installation detected'
 })
 
 await check('browser settings module targets the row page and the Settings section', () => {
