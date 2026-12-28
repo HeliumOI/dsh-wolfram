@@ -1,21 +1,24 @@
 /**
  * @local/dsh-wolfram — Wolfram Engine mathematics for DeepSeek Harness.
  *
- * A Host-only bundle: it registers the `wolfram` tool, the routing guidance that
- * tells the model when to reach for it, and (from M2) a per-step nudge for
- * demanding math problems. It imports nothing from `@deepseek-ai/*`, because a
- * profile bundle's module paths do not include the application archive; every
- * capability arrives through the injected `ctx` services.
+ * A bundle that registers the `wolfram` tool, the routing guidance that tells
+ * the model when to reach for it, a per-step nudge for demanding math problems,
+ * the wolfram-math skill, and a settings page. The only `@deepseek-ai/*` import
+ * is the declared Schemastery dependency used by the exported Config; every
+ * other capability arrives through the injected `ctx` services.
  *
  * @module @local/dsh-wolfram
  */
 
 import { cacheKey, createCache } from './lib/cache.js'
-import { resolveConfig } from './lib/config.js'
+import { DEFAULTS, plainConfig, readConfigValue, resolveConfig } from './lib/config.js'
 import { bindNudger } from './lib/detect.js'
 import { runWolfram } from './lib/executor.js'
 import { presentCall, renderResult } from './lib/render.js'
+import { Config } from './lib/schema.js'
 import { bindSkill } from './lib/skill.js'
+
+export { Config }
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'wolfram-math'
@@ -23,7 +26,9 @@ export const name = 'wolfram-math'
 /** Services this plugin registers into. */
 export const inject = ['tools', 'systemPrompt']
 
-/** Model-facing routing guidance; the parameters themselves are documented on the schema. */
+/**
+ * Model-facing routing guidance; the parameters themselves are documented on the schema.
+ */
 const GUIDANCE = 'wolfram evaluates one Wolfram Language expression in a local Wolfram Engine kernel '
   + 'and returns InputForm plus LaTeX. Call it before answering when the work is exact symbolic '
   + 'mathematics (integrals, sums and series, limits, derivatives, differential equations, '
@@ -47,15 +52,40 @@ const TOOL_DESCRIPTION = 'Evaluate one Wolfram Language expression in a local Wo
 const CACHEABLE_STATUSES = new Set(['ok', 'syntax', 'failed'])
 
 /**
+ * The tool's declarative deadline. It is a fixed ceiling above the largest
+ * configurable kernel budget (600 s) plus launch overhead, so changing
+ * `timeoutMs` in the settings page never leaves the tool's outer deadline
+ * shorter than the new budget. `execute` enforces the configured budget itself.
+ */
+const TOOL_TIMEOUT_MS = 630_000
+
+/**
+ * Read one runtime setting, falling back to the shipped default when a caller
+ * (or an older in-memory Config shape) omitted a field.
+ *
+ * @param config - the plugin Config, possibly holding volatile references.
+ * @param key - one of the plugin's config fields.
+ * @returns the current value, or its default.
+ */
+function setting(config, key) {
+  const value = readConfigValue(config?.[key])
+  return value === undefined ? DEFAULTS[key] : value
+}
+
+/**
  * Build the tool definition. The parameters are plain JSON Schema: the registry
  * validates only `output.schema`, so no `defineTool` import is needed.
  *
- * @param config - resolved plugin config.
- * @param cache - per-instance answer cache.
+ * The definition is created once per plugin instance. It reads the current
+ * settings at each call, so a live settings change applies without replacing the
+ * registered definition.
+ *
+ * @param config - the plugin Config holding volatile references.
+ * @param cacheHolder - mutable holder for the current cache instance.
  * @param sandbox - holder for the optional sandbox binding installed by `apply`.
  * @returns a registry-ready tool definition.
  */
-function toolDefinition(config, cache, sandbox) {
+function toolDefinition(config, cacheHolder, sandbox) {
   return {
     name: 'wolfram',
     description: TOOL_DESCRIPTION,
@@ -71,8 +101,7 @@ function toolDefinition(config, cache, sandbox) {
         },
         timeoutSec: {
           type: 'number',
-          description: `Wall-clock budget for the kernel, 1–${Math.floor(config.timeoutMs / 1000)}. `
-            + `Defaults to ${Math.floor(config.timeoutMs / 1000)}.`,
+          description: 'Wall-clock budget for the kernel in seconds. Defaults to timeoutMs and is capped by it.',
         },
         label: {
           type: 'string',
@@ -100,20 +129,38 @@ function toolDefinition(config, cache, sandbox) {
       },
       render: (_args, value) => [{ type: 'text', text: renderResult(_args, value) }],
     },
-    // Declarative only: the registry never enforces it. `execute` enforces its own
-    // budget, and this value leaves room for kernel start-up and tree termination.
-    timeoutMs: config.timeoutMs + 15_000,
+    // Declarative only: the registry never enforces it. `execute` enforces the
+    // configured budget itself and keeps the engine's start-up grace inside it.
+    timeoutMs: TOOL_TIMEOUT_MS,
     // Reads no process state; concurrent calls are bounded by `maxConcurrent`.
     isConcurrencySafe: () => true,
     async execute(args, exec) {
+      let cfg
+      try {
+        cfg = resolveConfig(plainConfig(config))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        return {
+          status: 'crashed',
+          inputForm: '',
+          tex: '',
+          messages: [],
+          elapsedMs: 0,
+          wallMs: 0,
+          sandboxed: false,
+          truncated: false,
+          detail: `configuration error: ${message}`,
+        }
+      }
+
       // Normalize the timeout so an omitted `timeoutSec` and an explicit value
-      // equal to the deployment budget share one cache entry.
+      // equal to the current deployment budget share one cache entry.
       const effectiveTimeout = Number.isFinite(args?.timeoutSec)
         ? Math.floor(args.timeoutSec)
-        : Math.floor(config.timeoutMs / 1000)
+        : Math.floor(cfg.timeoutMs / 1000)
       const key = cacheKey(args?.code, effectiveTimeout)
-      if (config.enableCache && typeof args?.code === 'string') {
-        const hit = cache.get(key)
+      if (cfg.enableCache && typeof args?.code === 'string') {
+        const hit = cacheHolder.current.get(key)
         if (hit !== undefined) return { ...hit, cached: true }
       }
       // The policy is per call, so the confiner is bound to this call's session.
@@ -121,8 +168,8 @@ function toolDefinition(config, cache, sandbox) {
       const confiner = binding === undefined
         ? undefined
         : (argv, signal) => binding.confine(argv, signal, exec?.agent?.session)
-      const value = await runWolfram(args, config, exec?.signal, confiner)
-      if (config.enableCache && CACHEABLE_STATUSES.has(value.status)) cache.set(key, value)
+      const value = await runWolfram(args, cfg, exec?.signal, confiner)
+      if (cfg.enableCache && CACHEABLE_STATUSES.has(value.status)) cacheHolder.current.set(key, value)
       return value
     },
     presentCall,
@@ -133,73 +180,217 @@ function toolDefinition(config, cache, sandbox) {
  * Register the plugin's contributions. Everything is registered on this context
  * and disposed with it.
  *
+ * The plugin's Config fields are volatile. DSH's settings service updates those
+ * references in place and emits `loader/volatile-update`; this function reads
+ * the references at each operation and reconciles the registrations whose
+ * presence depends on a setting. A missing or invalid kernel path does not stop
+ * activation: the tool reports the configuration error per call, and the
+ * settings page stays reachable so it can be corrected there.
+ *
  * @param ctx - plugin context carrying `tools` and `systemPrompt`.
- * @param rawConfig - the bundle row's `config` mapping.
+ * @param rawConfig - the bundle row's schema-resolved Config (volatile refs).
  * @returns cleanup for every registration made here.
  */
 export function apply(ctx, rawConfig) {
-  const config = resolveConfig(rawConfig)
-  const disposers = []
-  const cache = createCache({ maxEntries: config.cacheMaxEntries, ttlMs: config.cacheTtlMs })
+  const config = rawConfig ?? {}
+  const cacheHolder = {
+    current: createCache({
+      maxEntries: setting(config, 'cacheMaxEntries'),
+      ttlMs: setting(config, 'cacheTtlMs'),
+    }),
+  }
+  let cacheShape = `${setting(config, 'cacheMaxEntries')}:${setting(config, 'cacheTtlMs')}`
   /** Holds the optional sandbox binding; undefined when the profile has none. */
   const sandbox = { current: undefined }
 
-  if (config.enableTool) {
-    disposers.push(ctx.tools.register(toolDefinition(config, cache, sandbox)))
+  let toolDispose
+  let guidanceDispose
+  let nudgeDispose
+  let skillDispose
+  let skillBound = false
 
-    if (config.guidance) {
-      disposers.push(ctx.systemPrompt.section({
-        name: 'tool:wolfram',
-        order: 120,
-        // getRegistration resolves visibility without depending on the selected
-        // tool root, so the probe also works under a PTC root where `get()`
-        // exposes only `run_code`. Empty when a restriction hides the tool, so
-        // guidance never advertises a capability this agent cannot call.
-        text: ({ scope }) => (ctx.tools.getRegistration('wolfram', scope) === undefined ? '' : GUIDANCE),
-      }))
-    }
+  const tool = toolDefinition(config, cacheHolder, sandbox)
 
-    // Optional services: a profile without a sandbox still gets the tool. When they
-    // are present, a confined session's policy decides whether the kernel runs
-    // wrapped — the plugin never overrides the session's mode.
-    if (config.sandbox === 'auto' && typeof ctx.inject === 'function') {
-      ctx.inject(['sandbox', 'sandboxPolicy'], (scoped) => {
-        sandbox.current = {
-          async confine(argv, signal, session) {
-            const policy = scoped.sandboxPolicy.resolve({ session })
-            if (policy.mode === 'danger-full-access') {
-              return { argv, sandboxed: false, denialSignatures: [] }
-            }
-            const confined = await scoped.sandbox.confine(argv, policy, signal)
-            return {
-              argv: confined.argv,
-              sandboxed: true,
-              denialSignatures: Array.isArray(confined.denialSignatures) ? confined.denialSignatures : [],
-            }
-          },
-        }
-      })
+  /** @returns the current nudge threshold, read at each pre-step. */
+  const nudgerConfig = {
+    get nudgeThreshold() {
+      return setting(config, 'nudgeThreshold')
+    },
+  }
+
+  function disposeTool() {
+    const dispose = toolDispose
+    toolDispose = undefined
+    try {
+      dispose?.()
+    } catch {
+      // A disposer that already unwound must not block the others.
     }
   }
 
-  // The nudge points at the tool, so it only exists while the tool does.
-  if (config.enableTool && config.autoNudge !== 'off') disposers.push(bindNudger(ctx, config))
-
-  // Optional service: a profile without a skill registry still gets the tool.
-  if (config.enableSkill) {
-    const skillDisposer = bindSkill(ctx)
-    if (skillDisposer !== undefined) disposers.push(skillDisposer)
+  function disposeGuidance() {
+    const dispose = guidanceDispose
+    guidanceDispose = undefined
+    try {
+      dispose?.()
+    } catch {
+      // Already gone.
+    }
   }
+
+  function disposeNudge() {
+    const dispose = nudgeDispose
+    nudgeDispose = undefined
+    try {
+      dispose?.()
+    } catch {
+      // Already gone.
+    }
+  }
+
+  function disposeSkill() {
+    const dispose = skillDispose
+    skillDispose = undefined
+    skillBound = false
+    try {
+      dispose?.()
+    } catch {
+      // Already gone.
+    }
+  }
+
+  function bindGuidance() {
+    if (guidanceDispose !== undefined) return
+    guidanceDispose = ctx.systemPrompt.section({
+      name: 'tool:wolfram',
+      order: 120,
+      // getRegistration resolves visibility without depending on the selected
+      // tool root, so the probe also works under a PTC root where `get()`
+      // exposes only `run_code`. Empty when a restriction hides the tool, so
+      // guidance never advertises a capability this agent cannot call.
+      text: ({ scope }) => (ctx.tools.getRegistration('wolfram', scope) === undefined ? '' : GUIDANCE),
+    })
+  }
+
+  function bindNudge() {
+    if (nudgeDispose !== undefined) return
+    nudgeDispose = bindNudger(ctx, nudgerConfig)
+  }
+
+  function bindSkillOnce() {
+    if (skillBound) return
+    const dispose = bindSkill(ctx)
+    if (dispose !== undefined) {
+      skillDispose = dispose
+      skillBound = true
+    }
+  }
+
+  /**
+   * Read the current settings and make the live registrations match. A tool,
+   * guidance, or nudge that should be absent is unregistered; one that should
+   * be present is registered. Cache sizing is rebuilt only when the size or TTL
+   * changes, because those values are fixed at cache construction.
+   */
+  function reconcile() {
+    const enableTool = setting(config, 'enableTool')
+    const autoNudge = setting(config, 'autoNudge')
+    const guidance = setting(config, 'guidance')
+
+    if (enableTool) {
+      if (toolDispose === undefined) toolDispose = ctx.tools.register(tool)
+    } else {
+      // Guidance points at the tool; withdraw it first.
+      disposeGuidance()
+      disposeTool()
+    }
+
+    if (enableTool && guidance) bindGuidance()
+    else disposeGuidance()
+
+    if (enableTool && autoNudge !== 'off') bindNudge()
+    else disposeNudge()
+
+    if (setting(config, 'enableSkill')) bindSkillOnce()
+    else disposeSkill()
+
+    const maxEntries = setting(config, 'cacheMaxEntries')
+    const ttlMs = setting(config, 'cacheTtlMs')
+    const shape = `${maxEntries}:${ttlMs}`
+    if (shape !== cacheShape) {
+      cacheHolder.current = createCache({ maxEntries, ttlMs })
+      cacheShape = shape
+    }
+    if (setting(config, 'enableCache') !== true) cacheHolder.current.clear()
+  }
+
+  // Probe once at activation so the automatic discovery is visible in the log
+  // and a working installation is known before the first tool call. Failure is
+  // not fatal: the tool reports it per call and the settings page stays usable.
+  try {
+    resolveConfig(plainConfig(config))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    ctx.logger?.warn?.(`wolfram-math: ${message}`)
+  }
+
+  reconcile()
+
+  // Optional services: a profile without a sandbox still gets the tool. When they
+  // are present, a confined session's policy decides whether the kernel runs
+  // wrapped. The binding is always installed; `sandbox: off` is applied per call.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sandbox', 'sandboxPolicy'], (scoped) => {
+      sandbox.current = {
+        async confine(argv, signal, session) {
+          const policy = scoped.sandboxPolicy.resolve({ session })
+          if (policy.mode === 'danger-full-access') {
+            return { argv, sandboxed: false, denialSignatures: [] }
+          }
+          const confined = await scoped.sandbox.confine(argv, policy, signal)
+          return {
+            argv: confined.argv,
+            sandboxed: true,
+            denialSignatures: Array.isArray(confined.denialSignatures) ? confined.denialSignatures : [],
+          }
+        },
+      }
+      return () => {
+        sandbox.current = undefined
+      }
+    })
+  }
+
+  // The client page is the plugin's own configuration surface. Marking the form
+  // as having a custom page keeps a future schema-generated page from being added
+  // next to it. This is optional: older or stripped compositions lack settings.
+  if (typeof ctx.inject === 'function' && ctx.fiber !== undefined) {
+    ctx.inject(['settings'], (scoped) => scoped.effect(
+      () => scoped.settings.configure({ auto: false }, ctx.fiber),
+      'wolfram-math: custom settings page',
+    ))
+  }
+
+  const offVolatile = ctx.on?.('loader/volatile-update', () => {
+    try {
+      reconcile()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      ctx.logger?.warn?.(`wolfram-math: applying the changed settings failed: ${message}`)
+    }
+  })
 
   return () => {
-    cache.clear()
-    sandbox.current = undefined
-    for (const dispose of disposers.reverse()) {
-      try {
-        dispose?.()
-      } catch {
-        // A registration that already unwound must not block the others.
-      }
+    try {
+      offVolatile?.()
+    } catch {
+      // Already gone.
     }
+    disposeGuidance()
+    disposeNudge()
+    disposeSkill()
+    disposeTool()
+    sandbox.current = undefined
+    cacheHolder.current.clear()
   }
 }

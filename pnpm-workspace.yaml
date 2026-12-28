@@ -1,0 +1,3 @@
+# pnpm v10+ keeps project settings here. A flat node_modules keeps the plugin's
+# declared dependencies resolvable from the linked directory by the DSH Host.
+nodeLinker: hoisted

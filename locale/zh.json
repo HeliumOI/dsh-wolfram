@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Wolfram 数学求解",
-    "description": "在本机 Wolfram Engine 内核中求值 Wolfram 语言，返回精确结果与 LaTeX，用于复杂数学问题。代码可读写文件并访问网络；受限会话通过沙箱限制写入。"
+    "description": "在本机 Wolfram Engine 内核中求值 Wolfram 语言，返回精确结果与 LaTeX，用于复杂数学问题。代码可读写文件并访问网络；受限会话通过沙箱限制写入。可在设置页面配置内核路径、自动提醒、缓存与沙箱。"
   }
 }

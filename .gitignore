@@ -1,13 +1,13 @@
 # @local/dsh-wolfram
 #
-# This package is a zero-build DSH Host plugin, installed into a profile by
-# linking this directory. Everything it needs at runtime is committed: the
-# entry point, lib/, locale/, docs (README.md), the icon, and the bundle patch.
-# Nothing is generated inside this directory, so the rules below only keep
-# machine-local debris out of the history.
+# This package is a zero-build DSH Host + Client plugin, installed into a
+# profile by linking this directory. Its source is committed: the entry point,
+# Host and Client halves, lib/, locale/, docs (README.md), the icon, the bundle
+# patch, and the lockfile for its one declared dependency. `pnpm install --prod`
+# materializes node_modules; nothing else is generated inside this directory.
 
 # --- dependencies -----------------------------------------------------------
-# The plugin has none today; ignore them if someone adds a dependency later.
+# node_modules is created by `pnpm install --prod` from the committed lockfile.
 node_modules/
 .pnp.*
 .yarn/cache/

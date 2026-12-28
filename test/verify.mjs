@@ -24,7 +24,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { apply, inject, name as pluginName } from '../index.js'
+import { apply, Config, inject, name as pluginName } from '../index.js'
 import { resolveConfig } from '../lib/config.js'
 import { bindNudger } from '../lib/detect.js'
 import { renderResult } from '../lib/render.js'
@@ -109,9 +109,10 @@ function fakeHost(options = {}) {
       },
     },
     on(event, handler, opts) {
-      listeners.push({ event, handler, options: opts })
+      const entry = { event, handler, options: opts }
+      listeners.push(entry)
       return () => {
-        const index = listeners.indexOf(listeners.at(-1))
+        const index = listeners.indexOf(entry)
         if (index >= 0) listeners.splice(index, 1)
       }
     },
@@ -128,7 +129,13 @@ function fakeHost(options = {}) {
       return callback(provided)
     },
   }
-  return { ctx, tools, sections, listeners, skills, confineCalls }
+  /** Deliver one event to the listeners registered for it, keeping handlers registered during delivery. */
+  async function emit(event, ...args) {
+    for (const listener of listeners.filter(entry => entry.event === event)) {
+      await listener.handler(...args)
+    }
+  }
+  return { ctx, tools, sections, listeners, skills, confineCalls, emit }
 }
 
 /** A user message as the agent loop hands it to `agent/pre-step`. */
@@ -139,6 +146,7 @@ function userMessage(text) {
 /** Collect the plugin's own JavaScript sources. */
 function sourceFiles() {
   const files = [join(ROOT, 'index.js')]
+  if (existsSync(join(ROOT, 'client.js'))) files.push(join(ROOT, 'client.js'))
   for (const entry of readdirSync(join(ROOT, 'lib'))) {
     if (entry.endsWith('.js')) files.push(join(ROOT, 'lib', entry))
   }
@@ -177,19 +185,54 @@ await check('manifest declares the bundle patch and exports', () => {
     'engines.dsh must pin the compatibility baseline to the running DSH line')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.exports['.'], './index.js')
+  assert.equal(manifest.exports['./client'], './client.js', 'the browser half must be exported')
   assert.ok(manifest.exports['./icon'], 'must export ./icon')
   assert.ok(manifest.files.includes('lib'), 'must ship lib/')
+  assert.ok(manifest.files.includes('client.js'), 'must ship client.js')
+  assert.equal(manifest.dsh.client.platform, 'web', 'the settings page is a Web client module')
+  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'),
+    'the page needs the settings client module loaded first')
   return `name=${manifest.name} v${manifest.version} engines.dsh=${manifest.engines.dsh}`
 })
 
-await check('no @deepseek-ai imports (profile bundles cannot resolve them)', () => {
-  const offenders = []
+await check('only the declared Schemastery package is imported from @deepseek-ai', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  const imported = new Set()
   for (const file of sourceFiles()) {
     const text = readFileSync(file, 'utf8')
-    if (/(?:from\s+|require\(\s*|import\(\s*)['"]@deepseek-ai\//.test(text)) offenders.push(file)
+    for (const match of text.matchAll(/(?:from\s+|require\(\s*|import\(\s*)['"](@deepseek-ai\/[^'"]+)['"]/g)) {
+      imported.add(match[1].split('/').slice(0, 2).join('/'))
+    }
   }
-  assert.deepEqual(offenders, [], `bare DSH imports found in ${offenders.join(', ')}`)
-  return `${sourceFiles().length} files scanned`
+  assert.deepEqual([...imported], ['@deepseek-ai/schemastery'],
+    'the plugin may import only its declared schema package from the DSH scope')
+  assert.equal(manifest.dependencies['@deepseek-ai/schemastery'], '~3.21.0',
+    'the imported schema package must be a declared dependency')
+  return `${sourceFiles().length} files scanned; dependency=${manifest.dependencies['@deepseek-ai/schemastery']}`
+})
+
+await check('exported Config exposes volatile fields and validates their constraints', () => {
+  const parsed = Config({ timeoutMs: 45_000, enableTool: false, denyPatterns: ['Run['] })
+  assert.equal(typeof parsed.timeoutMs.get, 'function', 'settings fields must be volatile references')
+  assert.equal(parsed.timeoutMs.get(), 45_000)
+  assert.equal(parsed.enableTool.get(), false)
+  assert.equal(parsed.kernelPath.get(), undefined, 'an absent path stays absent so auto-detection runs')
+  assert.equal(parsed.cacheMaxEntries.get(), 16, 'the schema supplies the defaults')
+  assert.deepEqual(parsed.denyPatterns.get(), ['Run['])
+  assert.throws(() => Config({ timeoutMs: 10 }), /timeoutMs/)
+  assert.throws(() => Config({ enableTool: 'yes' }), /enableTool/)
+  return '15 fields; volatile references; range and type checks reject'
+})
+
+await check('browser settings module targets the row page and the Settings section', () => {
+  const text = readFileSync(join(ROOT, 'client.js'), 'utf8')
+  assert.match(text, /window\.__ModuleLoader__\.load\(\{/)
+  assert.match(text, /id: '@local\/dsh-wolfram'/)
+  assert.ok(text.includes("name: 'plugins.row.config'"), 'must contribute the row configuration page')
+  assert.ok(text.includes('key: `${PACKAGE}#${ROW_ID}`'), 'the row key must use the package name and row id')
+  assert.ok(text.includes("name: 'settings.section'"), 'must contribute the Settings page')
+  assert.ok(text.includes('ctx.configForms.whileServed([ENTRY_ID]'), 'the pages must follow the served namespace')
+  return 'row.config + settings.section, keyed @local/dsh-wolfram#wolfram-math'
 })
 
 await check('locale metadata parses, is localized, and discloses the risk', () => {
@@ -349,7 +392,7 @@ await check('nudge wiring injects once per turn and only above threshold', async
 await check('autoNudge "off" registers no pre-step listener', () => {
   const idle = fakeHost()
   const stop = apply(idle.ctx, { autoNudge: 'off' })
-  assert.equal(idle.listeners.length, 0)
+  assert.equal(idle.listeners.filter(entry => entry.event === 'agent/pre-step').length, 0)
   stop()
   return 'no listeners with autoNudge=off'
 })
@@ -395,7 +438,8 @@ await check('T8 a greeting is not nudged', async () => {
 await check('nudger requires the tool: disabled tool means no listener', () => {
   const host = fakeHost()
   const stop = apply(host.ctx, { enableTool: false, autoNudge: 'heuristic' })
-  assert.equal(host.listeners.length, 0, 'a nudge toward a missing tool would be broken guidance')
+  assert.equal(host.listeners.filter(entry => entry.event === 'agent/pre-step').length, 0,
+    'a nudge toward a missing tool would be broken guidance')
   stop()
   return 'no listener while the tool is disabled'
 })
@@ -424,6 +468,86 @@ await check('tool still works in a profile with no skill registry', () => {
   assert.equal(host.skills.length, 0)
   stop()
   return 'tool registered, skill skipped'
+})
+
+await check('live settings reconcile registrations without a remount', async () => {
+  const host = fakeHost()
+  const live = Config({})
+  const stop = apply(host.ctx, live)
+  const preSteps = () => host.listeners.filter(entry => entry.event === 'agent/pre-step').length
+  const write = Symbol.for('cosmokit.volatile.write')
+  const change = async (key, value) => {
+    live[key][write](value)
+    await host.emit('loader/volatile-update', [[key]])
+  }
+
+  assert.equal(host.tools.length, 1)
+  assert.equal(host.sections.length, 1)
+  assert.equal(preSteps(), 1)
+
+  await change('enableTool', false)
+  assert.equal(host.tools.length, 0, 'disabling removes the tool')
+  assert.equal(host.sections.length, 0, 'disabling removes guidance')
+  assert.equal(preSteps(), 0, 'disabling removes the nudge')
+  assert.equal(host.skills.length, 1, 'the skill is independent of the tool')
+
+  await change('enableTool', true)
+  assert.equal(host.tools.length, 1)
+  assert.equal(host.sections.length, 1)
+  assert.equal(preSteps(), 1)
+
+  await change('guidance', false)
+  assert.equal(host.tools.length, 1)
+  assert.equal(host.sections.length, 0)
+  await change('guidance', true)
+  assert.equal(host.sections.length, 1)
+
+  await change('autoNudge', 'off')
+  assert.equal(preSteps(), 0)
+  assert.equal(host.sections.length, 1, 'guidance is independent of the nudge')
+  await change('autoNudge', 'heuristic')
+  assert.equal(preSteps(), 1)
+
+  await change('enableSkill', false)
+  assert.equal(host.skills.length, 0)
+  await change('enableSkill', true)
+  assert.equal(host.skills.length, 1)
+
+  // The nudge listener keeps its registration while the threshold is live.
+  await change('nudgeThreshold', 50)
+  const decision = { kind: 'enter', messages: [userMessage('求解 x^3 - 2x + 1 = 0 的精确根')] }
+  const payload = turn => ({
+    agent: { session: { id: 'session-live-settings' } },
+    turn,
+    step: 1,
+    signal: new AbortController().signal,
+    modelSelection: {},
+  })
+  const strict = await host.listeners.find(entry => entry.event === 'agent/pre-step')
+    .handler(payload(1), async () => decision)
+  assert.equal(strict.messages.length, 1, 'a raised live threshold suppresses the nudge')
+  await change('nudgeThreshold', 5)
+  const lenient = await host.listeners.find(entry => entry.event === 'agent/pre-step')
+    .handler(payload(2), async () => decision)
+  assert.equal(lenient.messages.length, 2, 'a lowered live threshold allows the nudge')
+
+  stop()
+  assert.equal(host.tools.length, 0)
+  assert.equal(host.sections.length, 0)
+  assert.equal(host.skills.length, 0)
+  assert.equal(preSteps(), 0)
+  return 'tool/guidance/nudge/skill toggle both ways; dispose is clean'
+})
+
+await check('an invalid kernel path leaves settings reachable and fails per call', async () => {
+  const host = fakeHost()
+  const stop = apply(host.ctx, { kernelPath: 'C:\\definitely-not-here.exe' })
+  assert.equal(host.tools.length, 1, 'the plugin still activates so its settings page can repair the path')
+  const value = await host.tools[0].execute({ code: '1 + 1' }, { signal: new AbortController().signal })
+  assert.equal(value.status, 'crashed')
+  assert.match(value.detail, /kernelPath/)
+  stop()
+  return value.detail.slice(0, 96)
 })
 
 // ---------------------------------------------------------------------------

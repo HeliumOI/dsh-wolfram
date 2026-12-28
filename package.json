@@ -1,24 +1,36 @@
 {
   "name": "@local/dsh-wolfram",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Wolfram Engine math evaluation for DeepSeek Harness",
   "engines": {
     "dsh": "^0.4.0-rc.1"
   },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
     }
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "lib",
     "locale/*.json",

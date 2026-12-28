@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Wolfram math",
-    "description": "Evaluates Wolfram Language in a local Wolfram Engine kernel and returns exact results with LaTeX, for complex math problems. Code can read and write files and use the network; confined sessions limit writes with the sandbox."
+    "description": "Evaluates Wolfram Language in a local Wolfram Engine kernel and returns exact results with LaTeX, for complex math problems. Code can read and write files and use the network; confined sessions limit writes with the sandbox. Configure the kernel path, nudge, cache, and sandbox on its settings page."
   }
 }

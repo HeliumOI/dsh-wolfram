@@ -11,6 +11,11 @@ mathematics is computed rather than estimated.
 - **Routing guidance.** A system-prompt section tells the model which problems warrant a call — exact
   symbolic work, large or stiff systems, high-precision numerics, multi-step derivations — and asks
   it to state assumptions such as `Assumptions -> a > 0`.
+- **Settings page.** Open **Plugins → Wolfram 数学求解 → the Wolfram component**, or **Settings →
+   Wolfram 数学求解**, to edit the kernel and launcher paths, tool/guidance/skill switches, kernel
+   timeout, output cap, concurrency, nudge mode and threshold, cache, sandbox mode, and refused
+   patterns. Both paths start empty so the plugin auto-detects the newest installed engine; Reset
+   removes an override. Saves are validated by DSH and take effect without restarting the plugin.
 - **Per-step nudge.** When the newest message looks like demanding mathematics, one sentence is added
   to the turn asking the model to verify with the tool first. It is a fixed set of text rules: no extra
   model call, no session state, at most once per turn.
@@ -35,6 +40,10 @@ mathematics is computed rather than estimated.
   Earlier Harness releases reject the bundle as incompatible: the guidance section now resolves
   tool visibility with `ctx.tools.getRegistration()`, and the call card uses the current
   `ToolCallKind` vocabulary.
+- **One declared runtime dependency.** `@deepseek-ai/schemastery` `~3.21.0` provides the editable
+  `Config`. After cloning or checking out this linked directory, run `pnpm install --prod` from the
+  plugin directory so its `node_modules` contains that package; `pnpm-workspace.yaml` selects the
+  hoisted layout. (A packaged registry/Git install resolves the declared dependency normally.)
 - Wolfram Engine (or Mathematica), activated on this machine, with the kernel binary `wolfram.exe`
   beside the `wolframscript` launcher. The install is discovered under
   `C:\Program Files\Wolfram Research`; override the kernel with `kernelPath`, or the launcher used to
@@ -50,48 +59,59 @@ mathematics is computed rather than estimated.
 ## Install
 
 This bundle is installed by **linking** its directory into a profile, not by copying it, so the files in
-this repository are the running plugin.
+this repository are the running plugin. The linked directory also supplies its own dependency, so
+install that first.
 
-1. **Check the prerequisite first.** Wolfram Engine must be installed and activated. The plugin finds the
+1. **Install the plugin's dependency.** From `C:\Users\sophon\Documents\dsh-wolfram\wolfram-plugin` run
+   `pnpm install --prod` (this repository's `pnpm-workspace.yaml` requests a hoisted `node_modules`).
+   The Host loads the linked directory directly and resolves `@deepseek-ai/schemastery` from here.
+2. **Check the prerequisite first.** Wolfram Engine must be installed and activated. The plugin finds the
    kernel automatically under `C:\Program Files\Wolfram Research`; if the engine lives elsewhere, point
    `kernelPath` at it (see Configuration).
-2. **Add the plugin.** Open the **Plugins** panel in the sidebar → **Add plugin** → **Install a third-party
+3. **Add the plugin.** Open the **Plugins** panel in the sidebar → **Add plugin** → **Install a third-party
    plugin** (it accepts npm packages, Git repositories, and local directories), then choose this directory:
    `C:\Users\sophon\Documents\dsh-wolfram\wolfram-plugin`.
    *Chinese UI: 插件 → 添加插件 → 安装第三方插件.*
-3. **Restart when the profile asks.** A first install can activate through hot reload; the profile tells
-   you when it needs a full restart. Replacing the files of an already installed package — for example
-   after editing `lib/` — always needs that restart, because the running process keeps the module
-   generation it loaded at start-up.
-4. **Open a new session and verify.** A session fixes its tool list when it is created, so sessions that
-   already existed will not gain the tool. In a new session ask something like *"solve x^3 - 2x + 1 = 0 for
-   its exact roots"* and expect a `wolfram` call. The card shows the timing and, when the session's policy
-   is confined, a `· sandboxed` marker. Calling the same expression again should answer `cached`.
+4. **Restart when the profile asks.** A first install can activate through hot reload; the profile tells
+   you when it needs a full restart. After editing this linked directory, toggle its component off and
+   on, or restart, to recompose the revised Host and Client files.
+5. **Open the settings page and verify.** Open **Plugins → Wolfram 数学求解** and select the **Wolfram**
+   component; the path fields are empty with an “auto-detect” placeholder because the plugin has already
+   probed the installation, and all other options show their current values. Ask something like
+   *"solve x^3 - 2x + 1 = 0 for its exact roots"* and expect a
+   `wolfram` call. The card shows the timing and, when the session's policy is confined, a `· sandboxed`
+   marker. Calling the same expression again should answer `cached`.
 
 ### What installation changes
 
 - The profile's `package.json` gains `"@local/dsh-wolfram": "link:…/wolfram-plugin"` and lists the package
   in `dsh.profile.bundles`; `node_modules/@local/dsh-wolfram` becomes a junction to this directory.
-- Options live in the **profile**, not in this repository: `%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml`,
-  row `id: wolfram-math`. That row is the only place to change options today — there is no settings form
-  yet, because Settings only renders forms for plugins that ship their own client page.
+- Editable options live in the **profile**, not in this repository. The settings page writes them to
+  `%USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml`, row `id: wolfram-math`, under `config`.
+  Resetting a field removes its override and restores the plugin default; the file remains editable by
+  hand. The page is shown both on the plugin's own row and under Settings, and follows the bundle's
+  row state.
 - Installing affects every session in that profile and survives a restart. Other profiles are untouched.
 - The repository is independent of the profile: installing, disabling, or removing the plugin never
   modifies these files.
 
 ### Update, disable, remove
 
-- **Update:** edit this directory, then restart DSH.
-- **Disable:** toggle the component off in the Plugins panel. The tool and its guidance disappear from new
-  sessions; the package stays installed and can be re-enabled.
+- **Update:** edit this directory, run `pnpm install --prod` if the dependency changed, then toggle the
+  component off and on (or restart DSH).
+- **Disable:** toggle the component off in the Plugins panel. The tool, its guidance, the nudge, the
+  skill, and the settings page disappear; the package stays installed and can be re-enabled.
 - **Remove:** remove it from the Plugins panel. This directory and its Git history stay as they are.
 
 ### If something is wrong
 
 | Symptom | Cause and fix |
 |---|---|
-| No `wolfram` tool in a session | The session opened before the install, or the module generation is stale. Open a new session; if it is still missing, restart DSH. |
-| `crashed · could not start … (ENOENT)` | `kernelPath` is wrong, or the engine is not activated. Point it at `wolfram.exe`. |
+| No settings page under **Settings** | The page follows the active `wolfram-math` row: switch the component back on. The bundle's own page has the same form under its **Settings** tab. |
+| No `wolfram` tool in a session | **Enable the wolfram tool** may be off in settings, the component may be switched off, or the current step predates the install. Open the settings page, check the switch, then continue; if it is still missing, restart DSH. |
+| `configuration error: … kernelPath … does not exist` | The explicit path is wrong. Open settings, set the correct `wolfram.exe`, or Reset the field to return to auto-detection. The settings page stays reachable when this error appears. |
+| `configuration error: … no Wolfram installation was found` | Auto-detection found no installation under `C:\Program Files\Wolfram Research`. Open settings and set `kernelPath` to the absolute `wolfram.exe` path (or `wolframscriptPath`). |
+| `crashed · could not start … (ENOENT)` | The selected `kernelPath` is wrong, or the engine is not activated. Point it at `wolfram.exe` in settings. |
 | `crashed · the session's sandbox could not be enforced` | No sandbox backend could wrap the kernel. Fix the backend, or set `sandbox: off` to accept an unconfined run. |
 | `timeout` on a hard integral | The budget defaults to 30 s. Raise `timeoutMs`, or pass a larger `timeoutSec` up to that budget. |
 | Every call takes 5–8 s | Expected: each call starts a fresh kernel. Batch related questions into one expression. |
@@ -105,33 +125,51 @@ The model calls it on its own when a problem warrants it. Example arguments:
 ```
 
 Write **one** expression; sequence steps with `;` or wrap them in `Module`. Optional `timeoutSec`
-(1–30 by default) bounds the kernel's own budget.
+is capped by the configured `timeoutMs` (30 s by default) and bounds the kernel's own budget.
 
 ## Configuration
 
-Settings live in the profile's `cordis.patch.yml` — the same file the Harness tells you to edit:
+Open **Plugins → Wolfram 数学求解**, select the **Wolfram** component, and edit the form. The same page
+is under **Settings → Wolfram 数学求解**. Changes are staged and written atomically on **Save**; a field
+you override shows **Overridden**, and **Reset** stages the inherited default. Reset the two path fields
+to return to automatic detection; they are empty by default, and the plugin probes the newest
+installation under `C:\Program Files\Wolfram Research` on every start and at each tool call. Invalid
+numbers, whitespace-only patterns, and unknown fields are rejected before or by the Host without
+changing the running configuration.
+
+The tool/guidance/skill switches, nudge mode and threshold, kernel budget, output cap, concurrency,
+cache sizing, sandbox mode, and refused patterns are live: saving updates the running plugin without a
+restart. Turning **Enable the wolfram tool** off unregisters the tool, guidance, and nudge while leaving
+the skill and this settings page available; turning it back on restores them. Changing cache size or
+lifetime replaces the cache and clears its entries.
+
+The page writes overrides to the profile's `cordis.patch.yml` — the same file the Harness tells you to
+edit. The equivalent file view is:
 
 ```yaml
 - id: wolfram-math
   name: "@local/dsh-wolfram"
   config:
-    kernelPath: 'C:\Program Files\Wolfram Research\Wolfram Engine\15.0\SystemFiles\Kernel\Binaries\Windows-x86-64\wolfram.exe'
-    wolframscriptPath: 'C:\Program Files\Wolfram Research\Wolfram Engine\15.0\SystemFiles\Kernel\Binaries\Windows-x86-64\wolframscript.exe'
+    # kernelPath: 'C:\Program Files\Wolfram Research\...\wolfram.exe'   # omit for auto-detect
     timeoutMs: 30000
-    autoNudge: heuristic     # off | heuristic
+    autoNudge: heuristic     # off | heuristic | model (reserved; behaves like heuristic)
     nudgeThreshold: 5
+    enableTool: true
+    guidance: true
+    enableSkill: true
     enableCache: true
     cacheMaxEntries: 16
     cacheTtlMs: 600000
-    enableSkill: true
     sandbox: auto            # auto | off
+    denyPatterns: ['Run[', 'SystemOpen[', 'DeleteFile[', 'Import["http']
 ```
 
 `kernelPath` is the only executable the tool starts; `wolframscriptPath` is consulted only to find the
 kernel beside it when `kernelPath` is unset. `sandbox: auto` honours the calling session's policy —
 `workspace-write` and `read-only` confine the kernel, `danger-full-access` does not — and `off` always
-runs unconfined. Every other field has a default; an unknown field fails activation with a message
-naming it.
+runs unconfined. Every other field has a default; a value outside its range or type fails validation without
+changing the running configuration. The two path fields are optional and have no default: leaving them
+unset means automatic detection.
 
 ## Limits
 
@@ -155,7 +193,13 @@ naming it.
   Batch related questions into one expression; the cache covers exact repeats.
 - **Cached answers are reused as-is.** Results are cached by expression text and timeout, so a
   deliberately non-deterministic expression such as `RandomReal[]` returns its first value until the
-  entry expires. Disable the cache when that matters.
+  entry expires. Disable the cache when that matters. Changing the cache entry count or lifetime clears
+  the in-memory cache.
+- **Auto-detection picks one installation.** With both path fields empty, the newest version directory
+  under the Wolfram Engine root (then Mathematica) wins. To use another installation, set `kernelPath`
+  explicitly; `wolframscriptPath` only helps locate a kernel beside a chosen launcher. The settings
+  page does not show the currently detected absolute path in its empty fields; it reports a
+  configuration error on a tool call when nothing is found.
 - **The nudge reads only the newest message.** A short follow-up such as "and the third one?" carries
   no math signal of its own, so it is not nudged; the model handles multi-step work inside a turn. A
   message that quotes this tool's own output is explicitly discounted, so pasting a result does not
