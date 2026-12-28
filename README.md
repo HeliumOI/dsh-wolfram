@@ -31,6 +31,10 @@ mathematics is computed rather than estimated.
 
 ## Requirements
 
+- **DeepSeek Harness 0.4.0-rc.1 or newer in the 0.4 line** (`"engines": { "dsh": "^0.4.0-rc.1" }`).
+  Earlier Harness releases reject the bundle as incompatible: the guidance section now resolves
+  tool visibility with `ctx.tools.getRegistration()`, and the call card uses the current
+  `ToolCallKind` vocabulary.
 - Wolfram Engine (or Mathematica), activated on this machine, with the kernel binary `wolfram.exe`
   beside the `wolframscript` launcher. The install is discovered under
   `C:\Program Files\Wolfram Research`; override the kernel with `kernelPath`, or the launcher used to

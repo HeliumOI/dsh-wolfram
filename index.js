@@ -151,9 +151,11 @@ export function apply(ctx, rawConfig) {
       disposers.push(ctx.systemPrompt.section({
         name: 'tool:wolfram',
         order: 120,
-        // Empty when a restriction hides the tool, so guidance never advertises
-        // a capability this agent cannot call.
-        text: ({ scope, toolSet }) => (ctx.tools.get('wolfram', scope, toolSet) === undefined ? '' : GUIDANCE),
+        // getRegistration resolves visibility without depending on the selected
+        // tool root, so the probe also works under a PTC root where `get()`
+        // exposes only `run_code`. Empty when a restriction hides the tool, so
+        // guidance never advertises a capability this agent cannot call.
+        text: ({ scope }) => (ctx.tools.getRegistration('wolfram', scope) === undefined ? '' : GUIDANCE),
       }))
     }
 

@@ -92,7 +92,7 @@ function fakeHost(options = {}) {
           if (index >= 0) tools.splice(index, 1)
         }
       },
-      get(toolName) {
+      getRegistration(toolName) {
         return tools.find(tool => tool.name === toolName)
       },
     },
@@ -173,11 +173,13 @@ function survivingWorframProcesses() {
 await check('manifest declares the bundle patch and exports', () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   assert.equal(manifest.type, 'module')
+  assert.equal(manifest.engines.dsh, '^0.4.0-rc.1',
+    'engines.dsh must pin the compatibility baseline to the running DSH line')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.exports['.'], './index.js')
   assert.ok(manifest.exports['./icon'], 'must export ./icon')
   assert.ok(manifest.files.includes('lib'), 'must ship lib/')
-  return `name=${manifest.name} v${manifest.version}`
+  return `name=${manifest.name} v${manifest.version} engines.dsh=${manifest.engines.dsh}`
 })
 
 await check('no @deepseek-ai imports (profile bundles cannot resolve them)', () => {
@@ -273,19 +275,27 @@ await check('model-facing parameter and output schemas are well formed', () => {
   assert.equal(typeof output.render, 'function')
   assert.equal(typeof tool.execute, 'function')
   assert.ok(tool.timeoutMs > 30_000, 'declarative budget must exceed the kernel budget')
+  const view = tool.presentCall({ code: '1 + 1', label: 'sum' })
+  assert.equal(view.card, 'generic')
+  assert.equal(view.title, 'Wolfram · sum')
+  assert.equal(view.rawInput, '1 + 1')
+  assert.ok(['read', 'edit', 'delete', 'move', 'search', 'execute', 'fetch', 'other'].includes(view.kind),
+    `presentCall kind must be a DSH 0.4 ToolCallKind, got ${JSON.stringify(view.kind)}`)
   return `${Object.keys(parameters.properties).join(', ')}; output=${output.schema.required.join(', ')}`
 })
 
 await check('guidance follows tool visibility and disposal withdraws both', () => {
   const section = host.sections[0]
-  const visible = section.text({ scope: undefined, toolSet: undefined })
+  // AssembleContext in DSH 0.4 no longer carries `toolSet`; visibility comes
+  // from the registry's root-independent getRegistration(name, scope).
+  const visible = section.text({ scope: undefined })
   assert.ok(visible.includes('Wolfram Language'), 'guidance must name the language')
   assert.ok(visible.includes('Assumptions'), 'guidance must ask for assumptions')
 
   const hiddenHost = fakeHost()
   const hiddenDispose = apply(hiddenHost.ctx, { enableTool: true, guidance: true })
   hiddenHost.tools.length = 0 // simulate a restriction hiding the tool
-  const hidden = hiddenHost.sections[0].text({ scope: undefined, toolSet: undefined })
+  const hidden = hiddenHost.sections[0].text({ scope: undefined })
   assert.equal(hidden, '', 'guidance must vanish when the tool is hidden')
   hiddenDispose()
 
