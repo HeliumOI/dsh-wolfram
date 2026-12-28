@@ -4,6 +4,15 @@
   "private": true,
   "type": "module",
   "description": "Wolfram Engine math evaluation for DeepSeek Harness",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HeliumOI/dsh-wolfram.git"
+  },
+  "homepage": "https://github.com/HeliumOI/dsh-wolfram#readme",
+  "bugs": {
+    "url": "https://github.com/HeliumOI/dsh-wolfram/issues"
+  },
   "engines": {
     "dsh": "^0.4.0-rc.1"
   },
@@ -35,6 +44,7 @@
     "lib",
     "locale/*.json",
     "README.md",
+    "CHANGELOG.md",
     "icon.svg"
   ]
 }

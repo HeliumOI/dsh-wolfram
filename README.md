@@ -3,6 +3,8 @@
 A DeepSeek Harness plugin that evaluates Wolfram Language in the local Wolfram Engine, so demanding
 mathematics is computed rather than estimated.
 
+Current release: **v0.3.0**. See [CHANGELOG.md](CHANGELOG.md) for the release history.
+
 ## What it does
 
 - **`wolfram` tool.** One call evaluates one Wolfram Language expression and returns a structured
@@ -211,3 +213,30 @@ unset means automatic detection.
   spawn another kernel.
 - **Displayed precision is restated, not implied.** Arbitrary-precision numbers are shown without
   Wolfram's `` `30. `` mark and get a `Precision: 30 digits` line instead.
+
+## Development
+
+The plugin ships source only: `index.js` is the Host half, `client.js` is the browser settings half,
+and `lib/` holds the shared implementation. Use Node 24+ (the DSH installation bundles a compatible
+Node runtime) and install the one runtime dependency from this directory:
+
+```powershell
+pnpm install --prod
+```
+
+Run the unit suites and the acceptance harness from the same directory:
+
+```powershell
+# 41 unit tests: detector and cache
+node --test --test-isolation=none test/detect.test.js test/cache.test.js
+
+# 36 acceptance checks: starts real Wolfram kernels
+$env:ELECTRON_RUN_AS_NODE = '1'
+& "<DSH install>\DeepSeek Harness.exe" test/verify.mjs
+```
+
+`test/verify.mjs` requires an activated Wolfram Engine on Windows. If a shell sandbox prevents
+`wolfram.exe` from starting, run the harness outside that sandbox. It covers the manifest and locale
+metadata, exported `Config` fields and constraints, automatic detection metadata, both browser slot
+registrations, live settings reconciliation, and the kernel success, error, timeout, cancellation,
+cache, and sandbox paths.
